@@ -1,0 +1,10 @@
+# https://cdn.cams.is74.ru/hls/playlists/multivariant.m3u8?uuid={uuid}&token=bearer-{token}
+# Пример uuid(ЗЫ: Они недействительны).
+
+5fe9c756-0445-4a0f-a04c-78f809618cfd
+5fbbbe07-2739-42dd-aefb-d6f390e688a8
+ceef894c-0b9d-46e7-b744-cddc489458e3
+44fbb3bd-4a8c-4254-963b-f17783c048e9
+b6b147c4-45d3-45e0-93ea-fe12b8ba48eb
+dd7af58c-b7ab-4142-b321-9d82f84228bb
+a3b0778c-283d-44df-9069-2b6b5191b85a
