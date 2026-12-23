@@ -6,18 +6,26 @@ import aiohttp
 
 from config.config import (
     CAMERAS_UUID_FILE,
+    EXTRA_CAMERA_GROUP_IDS,
     PASSWORD,
     RELAYS_FILE,
     TOKEN_FILE,
     USERNAME,
 )
 from core.auth import (
+    get_group_cameras,
+    get_group_id,
+    get_json_data,
     get_relay_data,
     get_token,
-    get_token_from_file,
-    write_token_to_file,
+    write_json_to_file,
 )
-from core.camera import create_camera_uuid_list
+from core.camera import (
+    choose_working_cameras,
+    has_camera_relay_mapping,
+    match_cameras_with_relays,
+)
+from core.http_retry import get_retry_client
 from utils.path_utils import get_data_path
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,35 +41,115 @@ def important_files_exists() -> list[str]:
     return needed
 
 
+async def _get_extra_cameras(
+    client,
+    token: str,
+    own_group_id: str,
+    existing_uuids: set[str],
+) -> list[dict]:
+    """Добавляет камеры из доп. групп, только если они явно есть в camera_relay_map."""
+    extras: list[dict] = []
+    for extra_group_id in EXTRA_CAMERA_GROUP_IDS:
+        if extra_group_id == str(own_group_id):
+            continue
+        raw = await get_group_cameras(
+            client,
+            token,
+            extra_group_id,
+            save_path=get_data_path(f"group_cameras_{extra_group_id}.json"),
+        )
+        if not raw:
+            continue
+        for camera in raw:
+            camera_uuid = str(camera.get("UUID") or "")
+            if not camera_uuid or camera_uuid in existing_uuids:
+                continue
+            if not has_camera_relay_mapping(camera_uuid):
+                continue
+            existing_uuids.add(camera_uuid)
+            extras.append(camera)
+            _LOGGER.info(
+                f"[{camera_uuid}] Камера добавлена из группы {extra_group_id} "
+                f"по camera_relay_map ({camera.get('NAME', '')})"
+            )
+    return extras
+
+
+async def _build_important_cameras_file(client, token: str) -> list[str]:
+    """Берёт сырой JSON камер own + доп. групп, выбирает рабочие по snapshot и сверяет с реле."""
+    group_id = await get_group_id(client, token)
+    if not group_id:
+        _LOGGER.error("Не удалось определить группу камер")
+        return []
+    own_cameras = await get_group_cameras(client, token, group_id)
+    if not own_cameras:
+        _LOGGER.error(f"Не удалось получить камеры группы {group_id}")
+        return []
+    candidates = list(own_cameras)
+    existing_uuids = {
+        str(camera.get("UUID")) for camera in candidates if camera.get("UUID")
+    }
+    candidates.extend(
+        await _get_extra_cameras(client, token, group_id, existing_uuids)
+    )
+
+    working = await choose_working_cameras(client, token, candidates)
+    if not working:
+        _LOGGER.warning("Не осталось рабочих камер")
+        return []
+    uuids = match_cameras_with_relays(working)
+    if not uuids:
+        _LOGGER.warning("Ни одна камера не сопоставилась с реле")
+        return []
+    with open(get_data_path(CAMERAS_UUID_FILE), "w", encoding="utf-8") as f:  # noqa: ASYNC230
+        f.writelines(uid + "\n" for uid in uuids)
+    _LOGGER.info(
+        f"Создан {CAMERAS_UUID_FILE} с {len(uuids)} UUID "
+        f"(own: {len(own_cameras)}, доп.: {len(candidates) - len(own_cameras)})"
+    )
+    return uuids
+
+
+async def refresh_cameras_list_from_group() -> list[str]:
+    """Обновляет сырой JSON камер и important_cameras.txt по группе own."""
+    token_info = get_json_data(get_data_path(TOKEN_FILE))
+    token = token_info.get("token")
+    if not token:
+        _LOGGER.error("Токен не найден, невозможно обновить список камер")
+        return []
+    try:
+        async with aiohttp.ClientSession() as sess:
+            client = get_retry_client(sess)
+            return await _build_important_cameras_file(client, token)
+    except Exception:
+        _LOGGER.exception("Не удалось обновить список камер из группы")
+        return []
+
+
 async def take_needed_files(needed_files: list[str]) -> None:
     """Скачивает недостающие файлы через API и создаёт их в папке data."""
     async with aiohttp.ClientSession() as sess:
+        client = get_retry_client(sess)
         if TOKEN_FILE in needed_files:
             token_data = await get_token(
-                session=sess,
+                client=client,
                 username=USERNAME,
                 password=PASSWORD,
             )
-            write_token_to_file(token_data, get_data_path(TOKEN_FILE))
+            write_json_to_file(token_data, get_data_path(TOKEN_FILE))
 
-        token_info = get_token_from_file(get_data_path(TOKEN_FILE))
+        token_info = get_json_data(get_data_path(TOKEN_FILE))
         token = token_info["token"]
 
         if RELAYS_FILE in needed_files:
             await get_relay_data(
-                session=sess,
+                client=client,
                 token=token,
                 save_path=get_data_path(RELAYS_FILE),
             )
 
         if CAMERAS_UUID_FILE in needed_files:
-            uuids = create_camera_uuid_list(filepath=get_data_path(RELAYS_FILE))
-            if uuids:
-                with open(get_data_path(CAMERAS_UUID_FILE), "w") as f:  # noqa: ASYNC230
-                    f.writelines(uid + "\n" for uid in uuids)
-                _LOGGER.info(f"Создан {CAMERAS_UUID_FILE} с {len(uuids)} UUID")
-            else:
-                _LOGGER.warning("Не найдено подходящих камер в relays.json")
+            await _build_important_cameras_file(client, token)
 
             path = os.path.join("data", "relays.json")
             if os.path.exists(path):

@@ -16,8 +16,15 @@ ml_dtypes==0.5.4
 multidict==6.7.1
 networkx==3.6.1
 numpy==2.4.6
+nvidia-cublas==13.11.0.59
+nvidia-cuda-nvrtc==13.5.79
+nvidia-cuda-runtime==13.5.76
+nvidia-cudnn-cu13==9.29.0.40
+nvidia-cufft==12.5.0.65
+nvidia-curand==10.4.5.76
+nvidia-nvjitlink==13.5.79
 onnx==1.21.0
-onnxruntime==1.26.0
+onnxruntime-gpu[cuda,cudnn]==1.32.0
 opencv-python==4.13.0.92
 packaging==26.2
 pillow==12.2.0

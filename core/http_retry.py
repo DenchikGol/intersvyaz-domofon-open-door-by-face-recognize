@@ -13,7 +13,11 @@ DEFAULT_RETRY_OPTIONS = ExponentialRetry(
 
 def get_retry_client(session: ClientSession) -> RetryClient:
     """
-    Возвращает RetryClient с предустановленными настройками.
-    Все запросы через этот клиент будут автоматически повторяться при ошибках.
+    Создаёт RetryClient для уже открытой aiohttp-сессии.
+
+    Создавайте клиент один раз на сессию и передавайте его аргументом `client`
+    в функции API. Не используйте сам RetryClient как async-контекст-менеджер:
+    его __aexit__ закрывает переданную сессию. Сессией владеет вызывающий код
+    через `async with ClientSession()`.
     """
     return RetryClient(session, retry_options=DEFAULT_RETRY_OPTIONS)
