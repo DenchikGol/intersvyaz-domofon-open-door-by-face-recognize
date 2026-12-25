@@ -7,7 +7,7 @@
 ### Настройка:
 - Создайте config/config.py по образцу config/example_config.py
 - Вставьте свои логин и пароль полученные от интерсвязи в config/config.py
-- Поместите эталонное фото (лицо анфас) в data/persons/
+- Поместите несколько эталонных фото в data/persons/<person_name>
 
 ### **Запуск**:
 ```bash
