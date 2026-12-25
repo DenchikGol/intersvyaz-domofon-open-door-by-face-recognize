@@ -13,14 +13,16 @@ from config.config import (
     CAMERA_RELAY_MAP_FILE,
     CAMERAS_UUID_FILE,
     GROUP_CAMERAS_FILE,
+    MSE_STREAM_QUALITY,
     RELAYS_FILE,
     TOKEN_FILE,
     USE_REALTIME_HLS,
 )
-from core.auth import get_json_data, get_relay_data
+from core.auth import get_relay_data
 from core.exceptions import APIError
 from core.http_retry import get_retry_client
 from utils.path_utils import get_data_path
+from utils.utils import get_json_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +81,22 @@ def get_camera_stream_url_from_uuid(uuid: str) -> str:
     )
 
 
+def get_camera_mse_url_from_uuid(
+    uuid: str,
+    quality: str | None = None,
+) -> str:
+    token_info = get_json_data(get_data_path(TOKEN_FILE))
+    token = token_info.get("token")
+    if not token:
+        raise RuntimeError("Токен не найден. Проверь файл с токеном.")
+    if quality is None:
+        quality = MSE_STREAM_QUALITY
+    query = f"uuid={uuid}&token=bearer-{token}"
+    if quality:
+        query += f"&quality={quality}"
+    return f"wss://cdn.cams.is74.ru/ws/mse?{query}"
+
+
 def get_full_info_from_uuid(uuid: str):
     """Читает из файла (без кеша) – используется редко."""
     try:
@@ -122,7 +140,7 @@ _GATE_RE = re.compile(r"Калитка\s*(\d+)", re.IGNORECASE)
 
 
 def camera_gate_key(camera: dict) -> str:
-    """Ключ калитки для поиска дублей («Калитка 3»), иначе UUID."""
+    """Ключ калитки для поиска дублей, иначе UUID."""
     name = str(camera.get("NAME") or "")
     match = _GATE_RE.search(name)
     if match:
@@ -163,9 +181,7 @@ async def check_camera_snapshot(client, token: str, camera: dict) -> bool | None
             timeout=aiohttp.ClientTimeout(total=15),
         ) as resp:
             if resp.status != 200:
-                _LOGGER.warning(
-                    f"[{camera_uuid}] Snapshot вернул HTTP {resp.status}"
-                )
+                _LOGGER.warning(f"[{camera_uuid}] Snapshot вернул HTTP {resp.status}")
                 return None
             data = await resp.read()
     except (aiohttp.ClientError, TimeoutError) as e:
@@ -212,8 +228,7 @@ async def choose_working_cameras(
         elif unknown:
             chosen = unknown[0]
             _LOGGER.warning(
-                f"[{key}] Не удалось проверить snapshot, оставляю "
-                f"{chosen.get('UUID')}"
+                f"[{key}] Не удалось проверить snapshot, оставляю {chosen.get('UUID')}"
             )
             selected_uuids.add(str(chosen.get("UUID")))
         else:

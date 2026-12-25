@@ -7,3 +7,7 @@ class APIError(Exception):
 
 class CameraStreamError(Exception):
     """Ошибка видеопотока с камеры."""
+
+
+class MSEStreamError(CameraStreamError):
+    """Ошибка работы с MSE-потоком камеры."""

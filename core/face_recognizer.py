@@ -47,7 +47,9 @@ class FaceRecognizer:
             if getattr(model, "session", None) is not None
         }
         if ctx_id < 0:
-            _LOGGER.info(f"InsightFace работает на CPU (ctx_id={ctx_id}): {self.providers}")
+            _LOGGER.info(
+                f"InsightFace работает на CPU (ctx_id={ctx_id}): {self.providers}"
+            )
         elif any("CUDAExecutionProvider" in p for p in self.providers.values()):
             _LOGGER.info(f"InsightFace использует GPU (CUDA): {self.providers}")
         else:
@@ -77,9 +79,7 @@ class FaceRecognizer:
         det_score = getattr(face, "det_score", 0.0) or 0.0
         if det_score < MIN_DET_SCORE:
             return False
-        if getattr(face, "normed_embedding", None) is None:
-            return False
-        return True
+        return getattr(face, "normed_embedding", None) is not None
 
     def load_known_faces(self, person_dir=None):
         """Загружает эталоны из person_dir: папка = имя человека, файлы = его фото."""
