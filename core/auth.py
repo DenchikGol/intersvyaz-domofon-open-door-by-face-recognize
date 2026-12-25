@@ -1,8 +1,5 @@
 import asyncio
-import json
 import logging
-import os
-import tempfile
 
 import aiohttp
 from aiohttp_retry import RetryClient
@@ -18,26 +15,15 @@ from config.config import (
 )
 from core.exceptions import APIError
 from utils.path_utils import get_data_path
+from utils.utils import (
+    _atomic_write_json,
+    _select_group,
+    get_json_data,
+    write_json_to_file,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _token_refresh_lock = asyncio.Lock()
-
-
-def _atomic_write_json(path: str, data) -> None:
-    """Атомарно записывает JSON и ограничивает права доступа к файлу."""
-    directory = os.path.dirname(os.path.abspath(path))
-    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_path)
-        except FileNotFoundError:
-            pass
-        raise
 
 
 async def get_token(
@@ -88,33 +74,6 @@ async def get_relay_data(
             return data
         _LOGGER.error("API не вернул список реле!")
         raise RuntimeError(f"Проверь апишку {url}")
-
-
-def _select_group(groups: list[dict]) -> str | None:
-    """Выбирает группу камер: явная настройка или группа «Свои камеры» (own)."""
-    preferred = os.getenv("INTERSVYAZ_CAMERA_GROUP", "").strip()
-    if preferred:
-        for group in groups:
-            if (
-                str(group.get("ID", "")) == preferred
-                or str(group.get("NAME", "")) == preferred
-            ):
-                return group.get("ID")
-    for group in groups:
-        if str(group.get("ID", "")).lower() == "own" or str(
-            group.get("NAME", "")
-        ) == "Свои камеры":
-            return group.get("ID")
-    for group in groups:
-        if str(group.get("NAME", "")).startswith("Умный двор"):
-            return group.get("ID")
-    ignored = {"Улицы Онлайн", "Свои камеры"}
-    for group in groups:
-        name = str(group.get("NAME", ""))
-        group_id = group.get("ID")
-        if name and name not in ignored and str(group_id).isdigit():
-            return group_id
-    return None
 
 
 async def get_group_id(
@@ -269,15 +228,3 @@ async def open_door_mobile(
                 _LOGGER.error(f"[{relay_id}] Ошибка API: {resp.status}, {text}")
     _LOGGER.error(f"[{relay_id}] Превышено количество попыток")
     return False
-
-
-def get_json_data(filename: str) -> dict:
-    try:
-        with open(filename, "r") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        raise FileNotFoundError(f"Файл {filename} не найден")
-
-
-def write_json_to_file(token_data: dict, filename: str) -> None:
-    _atomic_write_json(filename, token_data)

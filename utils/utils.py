@@ -1,5 +1,7 @@
+import json
 import logging
 import os
+import tempfile
 from pathlib import Path
 
 import aiohttp
@@ -12,23 +14,67 @@ from config.config import (
     TOKEN_FILE,
     USERNAME,
 )
-from core.auth import (
-    get_group_cameras,
-    get_group_id,
-    get_json_data,
-    get_relay_data,
-    get_token,
-    write_json_to_file,
-)
-from core.camera import (
-    choose_working_cameras,
-    has_camera_relay_mapping,
-    match_cameras_with_relays,
-)
 from core.http_retry import get_retry_client
 from utils.path_utils import get_data_path
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _atomic_write_json(path: str, data) -> None:
+    """Атомарно записывает JSON и ограничивает права доступа к файлу."""
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4, ensure_ascii=False)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def get_json_data(filename: str) -> dict:
+    try:
+        with open(filename, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        raise FileNotFoundError(f"Файл {filename} не найден")
+
+
+def write_json_to_file(data, filename: str) -> None:
+    _atomic_write_json(filename, data)
+
+
+def _select_group(groups: list[dict]) -> str | None:
+    """Выбирает группу камер: явная настройка или группа «Свои камеры» (own)."""
+    preferred = os.getenv("INTERSVYAZ_CAMERA_GROUP", "").strip()
+    if preferred:
+        for group in groups:
+            if (
+                str(group.get("ID", "")) == preferred
+                or str(group.get("NAME", "")) == preferred
+            ):
+                return group.get("ID")
+    for group in groups:
+        if (
+            str(group.get("ID", "")).lower() == "own"
+            or str(group.get("NAME", "")) == "Свои камеры"
+        ):
+            return group.get("ID")
+    for group in groups:
+        if str(group.get("NAME", "")).startswith("Умный двор"):
+            return group.get("ID")
+    ignored = {"Улицы Онлайн", "Свои камеры"}
+    for group in groups:
+        name = str(group.get("NAME", ""))
+        group_id = group.get("ID")
+        if name and name not in ignored and str(group_id).isdigit():
+            return group_id
+    return None
 
 
 def important_files_exists() -> list[str]:
@@ -48,6 +94,9 @@ async def _get_extra_cameras(
     existing_uuids: set[str],
 ) -> list[dict]:
     """Добавляет камеры из доп. групп, только если они явно есть в camera_relay_map."""
+    from core.auth import get_group_cameras
+    from core.camera import has_camera_relay_mapping
+
     extras: list[dict] = []
     for extra_group_id in EXTRA_CAMERA_GROUP_IDS:
         if extra_group_id == str(own_group_id):
@@ -77,6 +126,9 @@ async def _get_extra_cameras(
 
 async def _build_important_cameras_file(client, token: str) -> list[str]:
     """Берёт сырой JSON камер own + доп. групп, выбирает рабочие по snapshot и сверяет с реле."""
+    from core.auth import get_group_cameras, get_group_id
+    from core.camera import choose_working_cameras, match_cameras_with_relays
+
     group_id = await get_group_id(client, token)
     if not group_id:
         _LOGGER.error("Не удалось определить группу камер")
@@ -89,9 +141,7 @@ async def _build_important_cameras_file(client, token: str) -> list[str]:
     existing_uuids = {
         str(camera.get("UUID")) for camera in candidates if camera.get("UUID")
     }
-    candidates.extend(
-        await _get_extra_cameras(client, token, group_id, existing_uuids)
-    )
+    candidates.extend(await _get_extra_cameras(client, token, group_id, existing_uuids))
 
     working = await choose_working_cameras(client, token, candidates)
     if not working:
@@ -128,6 +178,8 @@ async def refresh_cameras_list_from_group() -> list[str]:
 
 async def take_needed_files(needed_files: list[str]) -> None:
     """Скачивает недостающие файлы через API и создаёт их в папке data."""
+    from core.auth import get_relay_data, get_token
+
     async with aiohttp.ClientSession() as sess:
         client = get_retry_client(sess)
         if TOKEN_FILE in needed_files:

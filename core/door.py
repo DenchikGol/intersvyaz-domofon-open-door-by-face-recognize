@@ -3,13 +3,14 @@ import logging
 import uuid
 
 import aiohttp
-import pyotp
+from pyotp.totp import TOTP
 
 from config.config import TOKEN_FILE
-from core.auth import get_crm_jwt, get_json_data, open_door_crm, open_door_mobile
+from core.auth import get_crm_jwt, open_door_crm, open_door_mobile
 from core.exceptions import APIError
 from core.http_retry import get_retry_client
 from utils.path_utils import get_data_path
+from utils.utils import get_json_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ def generate_TOTP_code(relay_data: dict) -> str | None:
     secret = totp_options["value"]["secret"]
     period = totp_options["value"]["period"]
     digits = totp_options["value"]["digits"]
-    totp = pyotp.TOTP(s=secret, digits=digits, interval=period)
+    totp = TOTP(s=secret, digits=digits, interval=period)
     return totp.now()
 
 
